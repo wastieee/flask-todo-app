@@ -8,8 +8,6 @@ on:
 
 jobs:
   build-and-test:
-    # Код проекта написан на Python 2 (print e, flask.ext, неявные импорты),
-    # а Python 2.7 доступен в setup-python только на ubuntu-22.04.
     runs-on: ubuntu-22.04
 
     steps:
@@ -17,30 +15,32 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python 2.7
-        uses: actions/setup-python@v5
-        with:
-          python-version: '2.7'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python2 curl
+          python2 --version
+          curl -sSL https://bootstrap.pypa.io/pip/2.7/get-pip.py -o get-pip.py
+          python2 get-pip.py --user
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
         run: |
-          python --version
-          python -m pip install --upgrade "pip<21"
           # Зависимости из requirements.txt + совместимые с Flask 0.11 / Python 2 версии
           # библиотек, которые в requirements.txt не закреплены.
-          python -m pip install -r requirements.txt \
+          python2 -m pip install --user -r requirements.txt \
             "Werkzeug<0.16" "itsdangerous<1.2" "MarkupSafe<2" "SQLAlchemy<1.4"
-          python -m pip freeze
+          python2 -m pip freeze
 
       - name: Validate code (syntax check)
-        run: python -m compileall -q application manage.py
+        run: python2 -m compileall -q application manage.py
 
       - name: Initialize SQLite database
         run: |
           # В репозитории лежит готовый todo.sqlite без таблицы alembic_version,
           # поэтому создаём чистую БД через миграции.
           rm -f todo.sqlite
-          python manage.py db upgrade
-          python - <<'PY'
+          python2 manage.py db upgrade
+          python2 - <<'PY'
           import sqlite3
           con = sqlite3.connect('todo.sqlite')
           tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
@@ -50,7 +50,7 @@ jobs:
 
       - name: Smoke test Flask server
         run: |
-          python manage.py runserver > server.log 2>&1 &
+          python2 manage.py runserver > server.log 2>&1 &
 
           for i in $(seq 1 30); do
             if curl -fsS -o /dev/null http://127.0.0.1:7345/; then
@@ -81,3 +81,4 @@ jobs:
       - name: Show server log
         if: always()
         run: cat server.log || true
+git add .github/workflows/ci-native.yml
