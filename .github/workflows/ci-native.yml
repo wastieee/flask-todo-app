@@ -1,0 +1,83 @@
+name: CI Native
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  build-and-test:
+    # Код проекта написан на Python 2 (print e, flask.ext, неявные импорты),
+    # а Python 2.7 доступен в setup-python только на ubuntu-22.04.
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 2.7
+        uses: actions/setup-python@v5
+        with:
+          python-version: '2.7'
+
+      - name: Install dependencies
+        run: |
+          python --version
+          python -m pip install --upgrade "pip<21"
+          # Зависимости из requirements.txt + совместимые с Flask 0.11 / Python 2 версии
+          # библиотек, которые в requirements.txt не закреплены.
+          python -m pip install -r requirements.txt \
+            "Werkzeug<0.16" "itsdangerous<1.2" "MarkupSafe<2" "SQLAlchemy<1.4"
+          python -m pip freeze
+
+      - name: Validate code (syntax check)
+        run: python -m compileall -q application manage.py
+
+      - name: Initialize SQLite database
+        run: |
+          # В репозитории лежит готовый todo.sqlite без таблицы alembic_version,
+          # поэтому создаём чистую БД через миграции.
+          rm -f todo.sqlite
+          python manage.py db upgrade
+          python - <<'PY'
+          import sqlite3
+          con = sqlite3.connect('todo.sqlite')
+          tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+          print("Tables: %s" % tables)
+          assert 'todo' in tables, "table 'todo' was not created"
+          PY
+
+      - name: Smoke test Flask server
+        run: |
+          python manage.py runserver > server.log 2>&1 &
+
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:7345/; then
+              echo "Server is up after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+
+          echo "--- GET / ---"
+          status=$(curl -sS -o response.html -w '%{http_code}' http://127.0.0.1:7345/) || {
+            echo "Server did not respond"; cat server.log; exit 1;
+          }
+          echo "HTTP status: $status"
+          head -n 20 response.html
+
+          if [ "$status" != "200" ]; then
+            echo "Unexpected status code"; cat server.log; exit 1
+          fi
+
+          echo "--- POST / (add task) ---"
+          curl -sS -o /dev/null -w 'HTTP status: %{http_code}\n' \
+            -d "title=ci-smoke-task" http://127.0.0.1:7345/
+          curl -sS http://127.0.0.1:7345/ | grep -q "ci-smoke-task" \
+            && echo "Task was added and is shown on the page" \
+            || { echo "Task not found on page"; cat server.log; exit 1; }
+
+      - name: Show server log
+        if: always()
+        run: cat server.log || true
