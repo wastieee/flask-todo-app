@@ -8,6 +8,8 @@ on:
 
 jobs:
   build-and-test:
+    # Код проекта написан на Python 2 (print e, flask.ext, неявные импорты),
+    # а пакет python2 есть в apt только на ubuntu-22.04.
     runs-on: ubuntu-22.04
 
     steps:
@@ -81,4 +83,3 @@ jobs:
       - name: Show server log
         if: always()
         run: cat server.log || true
-git add .github/workflows/ci-native.yml
